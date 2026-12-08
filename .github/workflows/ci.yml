@@ -1,0 +1,52 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: node --check web/app.js
+      - name: Verify local comparison API
+        shell: bash
+        run: |
+          python app.py serve --port 8203 > "$RUNNER_TEMP/coldquery.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { setTimeout } from 'node:timers/promises';
+          const base = 'http://127.0.0.1:8203';
+          let dataset;
+          for (let attempt = 0; attempt < 24; attempt++) {
+            try {
+              const response = await fetch(base + '/api/dataset');
+              if (response.ok) {
+                dataset = await response.json();
+                break;
+              }
+            } catch {}
+            await setTimeout(250);
+          }
+          assert.deepEqual(dataset?.layouts, ['clustered', 'shuffled']);
+          const query = new URLSearchParams({ layout: 'clustered', start: '480', end: '600' });
+          const response = await fetch(base + '/api/compare?' + query);
+          assert.ok(response.ok);
+          const report = await response.json();
+          assert.equal(report.equal, true);
+          assert.equal(report.full.groupsRead, 24);
+          assert.equal(report.pruned.groupsRead, 2);
+          assert.equal(report.pruned.matches, 120);
+          assert.equal(report.pruned.energyWh, 80820);
+          assert.match(await (await fetch(base)).text(), /ColdQuery/);
+          JS

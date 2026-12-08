@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ColdQuery · Parquet scan comparison</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to scan controls</a>
+  <header><div><a href="/" aria-label="ColdQuery home">ColdQuery</a><span>Columnar diagnostics</span></div></header>
+  <main id="main">
+    <h1>Parquet scan comparison</h1>
+    <p class="intro">Inspect which row groups can be skipped for a time window, and verify that the filtered totals agree.</p>
+    <form id="scan" class="panel controls" aria-label="Scan settings">
+      <div class="fields">
+        <label for="layout">Data order<select id="layout"><option value="clustered">Clustered by time</option><option value="shuffled">Shuffled</option></select></label>
+        <label for="start">Start minute <span>inclusive</span><input id="start" type="number" min="0" step="1" required></label>
+        <label for="end">End minute <span>exclusive</span><input id="end" type="number" min="1" step="1" required></label>
+        <button type="submit">Compare scans</button>
+      </div>
+      <p id="status" role="status" aria-live="polite">Loading the sample scan…</p>
+    </form>
+    <section id="report" aria-label="Scan results" aria-busy="true" hidden>
+      <div class="metrics" id="metrics"></div>
+      <section class="panel groups" aria-labelledby="groups-title">
+        <div class="panel-heading"><h2 id="groups-title">Row group decisions</h2><p>The shaded interval is the filter. Each solid bar spans a group’s stored minimum and maximum minutes.</p></div>
+        <div class="table-scroll" role="region" aria-label="Scrollable row group comparison" tabindex="0">
+          <table><thead><tr><th scope="col">Group</th><th scope="col">Stored minutes</th><th scope="col">Range against filter</th><th scope="col">Rows</th><th scope="col">Pruned scan</th></tr></thead><tbody id="groups"></tbody></table>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
