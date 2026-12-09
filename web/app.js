@@ -64,7 +64,9 @@ function render(scan) {
     label.scope = 'row';
     const known = group.minMinute !== null && group.maxMinute !== null;
     const range = known ? group.minMinute + ' to ' + group.maxMinute : 'Unavailable';
-    const reason = group.scan ? (known ? 'Read · overlaps filter' : 'Read · no statistics') : 'Skip · outside filter';
+    const reason = group.scan
+      ? (known ? 'Read · possible match' : 'Read · missing minute bounds')
+      : group.skipReason === 'site' ? 'Skip · site bounds' : 'Skip · minute bounds';
     row.append(label, make('td', range), graphCell(group, scan), make('td', fmt.format(group.rows)),
       make('td', reason, group.scan ? 'decision read' : 'decision'));
     return row;
@@ -93,6 +95,7 @@ async function run() {
   message('Comparing the two scans…');
   try {
     const params = new URLSearchParams({ layout: layout.value, start: start.value, end: end.value });
+    if (field('site').value) params.set('site', field('site').value);
     render(await fetchReport('/api/compare?' + params));
   } catch (error) {
     message(error.message + (report.hidden ? '' : ' Showing the previous scan.'), true);

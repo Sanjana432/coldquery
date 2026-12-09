@@ -12,7 +12,7 @@ MINUTES = 1440
 GROUP_SIZE = 60
 DEFAULT_START = 480
 DEFAULT_END = 600
-LAYOUTS = ("clustered", "shuffled")
+LAYOUTS = ("clustered", "shuffled", "site-clustered")
 PROJECTED = ("event_minute", "energy_wh")
 SITES = ("North", "Central", "South")
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -25,10 +25,12 @@ MAX_MINUTE = 1_000_000_000
 def generate_fixture(path: Path, layout: str = "clustered", *, statistics: bool = True) -> None:
     """Write one day of deterministic telemetry to a new Parquet file."""
     if layout not in LAYOUTS:
-        raise ValueError("Choose a clustered or shuffled layout.")
+        raise ValueError("Choose a time-clustered, shuffled, or site-clustered layout.")
     minutes = list(range(MINUTES))
     if layout == "shuffled":
         Random(731).shuffle(minutes)
+    elif layout == "site-clustered":
+        minutes.sort(key=lambda minute: (minute % len(SITES), minute))
     table = pa.table({
         "event_minute": pa.array(minutes, type=pa.int32()),
         "site": [SITES[minute % len(SITES)] for minute in minutes],
@@ -50,7 +52,12 @@ def _check_file(path: Path) -> None:
         raise ValueError("Parquet files must fit within 64 MiB.")
 
 
-def _groups(parquet: pq.ParquetFile, start: int, end: int) -> list[dict]:
+def _bounds(chunk):
+    stats = chunk.statistics
+    return (stats.min, stats.max) if stats is not None and stats.has_min_max else (None, None)
+
+
+def _groups(parquet: pq.ParquetFile, start: int, end: int, site: str | None) -> list[dict]:
     metadata = parquet.metadata
     if metadata.num_rows > MAX_ROWS or metadata.num_row_groups > MAX_GROUPS:
         raise ValueError("Use at most 1,000,000 rows and 1,024 row groups.")
@@ -65,29 +72,41 @@ def _groups(parquet: pq.ParquetFile, start: int, end: int) -> list[dict]:
         raise ValueError("Expected event_minute and energy_wh signed integers, plus a string site column.")
     minute_column = schema.get_field_index("event_minute")
     energy_column = schema.get_field_index("energy_wh")
+    site_column = schema.get_field_index("site")
     groups = []
     decoded_bytes = 0
     for index in range(metadata.num_row_groups):
         group = metadata.row_group(index)
         minute_chunk = group.column(minute_column)
         decoded_bytes += minute_chunk.total_uncompressed_size + group.column(energy_column).total_uncompressed_size
+        if site is not None:
+            decoded_bytes += group.column(site_column).total_uncompressed_size
         if decoded_bytes > MAX_DECODED_BYTES:
-            raise ValueError("The two projected columns must fit within 128 MiB before compression.")
-        stats = minute_chunk.statistics
-        low, high = (stats.min, stats.max) if stats is not None and stats.has_min_max else (None, None)
+            raise ValueError("The projected columns must fit within 128 MiB before compression.")
+        low, high = _bounds(minute_chunk)
         # A group may overlap the filter even if no actual row matches it.
-        scan = low is None or high is None or (low < end and high >= start)
-        groups.append({"index": index, "rows": group.num_rows, "minMinute": low, "maxMinute": high, "scan": scan})
+        site_low, site_high = _bounds(group.column(site_column)) if site is not None else (None, None)
+        if low is not None and high is not None and (low >= end or high < start):
+            reason = "time"
+        elif site is not None and site_low is not None and site_high is not None and not site_low <= site <= site_high:
+            reason = "site"
+        else:
+            reason = None
+        groups.append({"index": index, "rows": group.num_rows, "minMinute": low, "maxMinute": high,
+                       "minSite": site_low, "maxSite": site_high, "scan": reason is None, "skipReason": reason})
     return groups
 
 
-def _scan(parquet: pq.ParquetFile, groups: list[dict], start: int, end: int) -> dict[str, int]:
+def _scan(parquet: pq.ParquetFile, groups: list[dict], start: int, end: int, site: str | None) -> dict[str, int]:
     report = {"groupsRead": 0, "rowsRead": 0, "matches": 0, "energyWh": 0}
+    columns = PROJECTED if site is None else (*PROJECTED, "site")
     for group in groups:
         # Read and filter one actual group at a time. No row group is counted without a read.
-        batch = parquet.read_row_group(group["index"], columns=PROJECTED, use_threads=False)
+        batch = parquet.read_row_group(group["index"], columns=columns, use_threads=False)
         minutes = batch.column("event_minute")
         mask = pc.and_(pc.greater_equal(minutes, start), pc.less(minutes, end))
+        if site is not None:
+            mask = pc.and_kleene(mask, pc.equal(batch.column("site"), site))
         matches = batch.filter(mask)
         # Decimal retains the exact integer sum even when group totals exceed int64.
         total = pc.sum(pc.cast(matches.column("energy_wh"), pa.decimal128(38, 0))).as_py()
@@ -98,19 +117,21 @@ def _scan(parquet: pq.ParquetFile, groups: list[dict], start: int, end: int) -> 
     return report
 
 
-def compare(path: Path, start: int, end: int, layout: str = "custom") -> dict:
+def compare(path: Path, start: int, end: int, layout: str = "custom", *, site: str | None = None) -> dict:
     """Run both scans without sharing decoded data and return comparable metrics."""
     if type(start) is not int or type(end) is not int or not -MAX_MINUTE <= start < end <= MAX_MINUTE:
         raise ValueError("Choose integer minute bounds with start < end, between -1,000,000,000 and 1,000,000,000.")
+    if site is not None and (not isinstance(site, str) or not 1 <= len(site) <= 64 or not site.isprintable()):
+        raise ValueError("Use a site name of 1–64 printable characters.")
     path = Path(path)
     _check_file(path)
     # Each scenario uses identical projection and filter over its own file handle.
     with closing(pq.ParquetFile(path)) as parquet:
-        groups = _groups(parquet, start, end)
-        full = _scan(parquet, groups, start, end)
+        groups = _groups(parquet, start, end, site)
+        full = _scan(parquet, groups, start, end, site)
     with closing(pq.ParquetFile(path)) as parquet:
-        pruned = _scan(parquet, [group for group in groups if group["scan"]], start, end)
+        pruned = _scan(parquet, [group for group in groups if group["scan"]], start, end, site)
     return {
-        "layout": layout, "start": start, "end": end, "groups": groups, "full": full, "pruned": pruned,
+        "layout": layout, "start": start, "end": end, "site": site, "groups": groups, "full": full, "pruned": pruned,
         "equal": all(full[name] == pruned[name] for name in ("matches", "energyWh")),
     }

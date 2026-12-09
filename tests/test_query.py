@@ -100,6 +100,30 @@ class QueryTests(unittest.TestCase):
         report = json.loads(run("compare", str(path), "480", "600"))
         self.assert_equal_result(report, self.reference(path, 480, 600))
 
+    def test_site_predicate_eliminates_groups_independently_of_time(self):
+        path = self.folder / "multi-column.parquet"
+        pq.write_table(pa.table({
+            "event_minute":[10,11,10,11,40,41],
+            "site":["East","East","North","North","North","North"],
+            "energy_wh":[8,9,10,11,12,13],
+        }), path, row_group_size=2)
+        report = compare(path, 10, 12, site="North")
+        self.assert_equal_result(report, (2,21))
+        self.assertEqual([group["skipReason"] for group in report["groups"]], ["site",None,"time"])
+
+    def test_site_match_without_statistics_falls_back_to_row_filter(self):
+        path = self.fixture("clustered", statistics=False)
+        report = compare(path, 480, 600, site="North")
+        self.assert_equal_result(report, (40, sum(80 + index * 73 % 1200 for index in range(480,600,3))))
+        self.assertEqual(report["pruned"]["groupsRead"],24)
+
+    def test_site_clustering_preserves_results_and_reduces_group_reads(self):
+        clustered = compare(self.fixture("clustered"), 540, 660, site="North")
+        site_ordered = compare(self.fixture("site-clustered"), 540, 660, site="North")
+        self.assert_equal_result(site_ordered,(clustered["full"]["matches"],clustered["full"]["energyWh"]))
+        self.assertEqual(site_ordered["pruned"]["groupsRead"],1)
+        self.assertEqual(sum(group["skipReason"]=="site" for group in site_ordered["groups"]),2)
+
 
 if __name__ == "__main__":
     unittest.main()

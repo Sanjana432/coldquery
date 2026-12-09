@@ -15,9 +15,10 @@
     <p class="intro">Inspect which row groups can be skipped for a time window, and verify that the filtered totals agree.</p>
     <form id="scan" class="panel controls" aria-label="Scan settings">
       <div class="fields">
-        <label for="layout">Data order<select id="layout"><option value="clustered">Clustered by time</option><option value="shuffled">Shuffled</option></select></label>
+        <label for="layout">Data order<select id="layout"><option value="clustered">Clustered by time</option><option value="shuffled">Shuffled</option><option value="site-clustered">Clustered by site</option></select></label>
         <label for="start">Start minute <span>inclusive</span><input id="start" type="number" min="0" step="1" required></label>
         <label for="end">End minute <span>exclusive</span><input id="end" type="number" min="1" step="1" required></label>
+        <label for="site">Site<select id="site"><option value="">All sites</option><option>North</option><option>Central</option><option>South</option></select></label>
         <button type="submit">Compare scans</button>
       </div>
       <p id="status" role="status" aria-live="polite">Loading the sample scan…</p>

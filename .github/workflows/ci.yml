@@ -38,7 +38,7 @@ jobs:
             } catch {}
             await setTimeout(250);
           }
-          assert.deepEqual(dataset?.layouts, ['clustered', 'shuffled']);
+          assert.deepEqual(dataset?.layouts, ['clustered', 'shuffled', 'site-clustered']);
           const query = new URLSearchParams({ layout: 'clustered', start: '480', end: '600' });
           const response = await fetch(base + '/api/compare?' + query);
           assert.ok(response.ok);
@@ -48,5 +48,10 @@ jobs:
           assert.equal(report.pruned.groupsRead, 2);
           assert.equal(report.pruned.matches, 120);
           assert.equal(report.pruned.energyWh, 80820);
+          const compoundQuery = new URLSearchParams({ layout: 'site-clustered', start: '540', end: '660', site: 'North' });
+          const compound = await (await fetch(base + '/api/compare?' + compoundQuery)).json();
+          assert.equal(compound.equal, true);
+          assert.equal(compound.pruned.groupsRead, 1);
+          assert.equal(compound.pruned.matches, 40);
           assert.match(await (await fetch(base)).text(), /ColdQuery/);
           JS

@@ -13,6 +13,8 @@ python app.py serve
 
 Open [the local workbench](http://127.0.0.1:8203/). Start with minutes 480 through 599 in the clustered dataset. Both scans find 120 rows totaling 80,820 Wh. The full scan reads all 24 row groups, while the pruned scan reads two. Switch to the shuffled dataset and keep the same time window. The count and total stay the same. Pruning reads all 24 groups because their ranges overlap the window.
 
+Next enter 540–660 and choose **North**. Time clustering reads two groups. Site clustering reads one, excludes two overlapping groups using site bounds, and produces the same 40 matching readings.
+
 ## Run from the command line
 
 ~~~sh
@@ -30,9 +32,9 @@ You can compare a local Parquet file with signed integer `event_minute` and `ene
 
 The synthetic dataset contains one reading per minute across a single day. The clustered layout writes readings in order. The shuffled layout deterministically mixes the same rows before writing. PyArrow writes 24 Parquet row groups with 60 rows each.
 
-Queries use a half-open interval `[start, end)`. Both scans project `event_minute` and `energy_wh`, apply the same minute filter, then count matching rows and sum integer watt-hours across all sites. The optimized scan reads row-group metadata and skips a group if its maximum minute is earlier than the start, or its minimum minute is at or after the end. A group with missing min/max is read. [Apache Arrow Parquet documentation](https://arrow.apache.org/docs/python/parquet/parquet.html#inspecting-the-parquet-file-metadata)
+Queries use a half-open interval `[start, end)`. Both scans project `event_minute` and `energy_wh`, with `site` added for the optional exact-site predicate. Each projected filter must match before the scans count rows and sum integer watt-hours. The optimized scan skips a group if the stored minute or site bounds prove the group cannot match. Missing statistics leave that predicate to the row filter. Use `--site North` to apply the same predicate from the CLI. [Apache Arrow Parquet documentation](https://arrow.apache.org/docs/python/parquet/parquet.html#inspecting-the-parquet-file-metadata)
 
-The report counts selected row groups and the rows they contain. Those work counts stay comparable when the operating system caches the file. The workbench uses a single Parquet file per scan and one filter column.
+The report counts selected row groups and the rows they contain. Those work counts stay comparable when the operating system caches the file. The workbench uses a single Parquet file per scan.
 
 ## Checks
 
@@ -42,3 +44,5 @@ node --check web/app.js
 ~~~
 
 The tests write actual Parquet files and calculate a separate reference result from the decoded data. They cover clustered and shuffled layouts, missing statistics, interval boundaries, and the CLI. The GitHub workflow also exercises the dashboard and loopback API.
+
+[Engineering walkthrough](ENGINEERING.md) covers a reproducible comparison, the expected evidence, and the model boundary.
